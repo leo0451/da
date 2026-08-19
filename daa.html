@@ -1,0 +1,778 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Dynatrace Alarm & Kesinti Analiz Dashboard</title>
+  <!-- Tailwind CSS CDN -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <!-- PapaParse for CSV/TSV -->
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/PapaParse/5.4.1/papaparse.min.js"></script>
+  <!-- Lucide Icons -->
+  <script src="https://unpkg.com/lucide@latest"></script>
+</head>
+<body class="bg-slate-900 text-slate-100 min-h-screen p-4 md:p-8">
+
+  <div class="max-w-7xl mx-auto space-y-6">
+    <!-- Header -->
+    <header class="flex flex-col md:flex-row md:items-center md:justify-between pb-6 border-b border-slate-800 gap-4">
+      <div>
+        <h1 class="text-2xl font-bold tracking-tight text-white flex items-center gap-2">
+          <i data-lucide="activity" class="text-indigo-400"></i> Dynatrace Problem & Outage Analyzer
+        </h1>
+        <p class="text-slate-400 text-sm mt-1">Temmuz ayı alarm raporları, dış servis SLA analizleri, hata sebepleri ve 24 saatlik ısı haritası</p>
+      </div>
+
+      <!-- File Upload Button -->
+      <div class="flex items-center gap-3">
+        <label class="cursor-pointer bg-indigo-600 hover:bg-indigo-500 text-white px-4 py-2.5 rounded-lg shadow-lg font-medium text-sm flex items-center gap-2 transition duration-200">
+          <i data-lucide="upload" class="w-4 h-4"></i> CSV / TSV Dosyası Yükle
+          <input type="file" id="csvFileInput" accept=".csv, .tsv, .txt" class="hidden">
+        </label>
+      </div>
+    </header>
+
+    <!-- Genel Metrik Kartları -->
+    <div id="kpiContainer" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 hidden">
+      <div class="bg-slate-800/80 p-5 rounded-xl border border-slate-700/60 backdrop-blur">
+        <div class="text-slate-400 text-xs font-semibold uppercase tracking-wider">Toplam Alarm</div>
+        <div id="totalAlarms" class="text-2xl font-bold mt-2 text-white">-</div>
+      </div>
+      <div class="bg-slate-800/80 p-5 rounded-xl border border-slate-700/60 backdrop-blur">
+        <div class="text-slate-400 text-xs font-semibold uppercase tracking-wider">Toplam Kesinti Süresi</div>
+        <div id="totalDuration" class="text-2xl font-bold mt-2 text-amber-400">-</div>
+      </div>
+      <div class="bg-slate-800/80 p-5 rounded-xl border border-slate-700/60 backdrop-blur">
+        <div class="text-slate-400 text-xs font-semibold uppercase tracking-wider">En Kritik Pik Saat</div>
+        <div id="peakHourCard" class="text-2xl font-bold mt-2 text-rose-400">-</div>
+      </div>
+      <div class="bg-slate-800/80 p-5 rounded-xl border border-slate-700/60 backdrop-blur">
+        <div class="text-slate-400 text-xs font-semibold uppercase tracking-wider">En Çok Etkilenen Servis</div>
+        <div id="topRootCause" class="text-lg font-bold mt-2 text-emerald-400 truncate" title="-">-</div>
+      </div>
+    </div>
+
+    <!-- 24 Saatlik Isı Haritası (Hourly Heatmap) -->
+    <div id="heatmapCard" class="bg-slate-800/90 rounded-xl border border-slate-700/60 p-5 space-y-4 shadow-xl hidden">
+      <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-slate-700/50 pb-3">
+        <div>
+          <h2 class="text-base font-semibold text-white flex items-center gap-2">
+            <i data-lucide="flame" class="w-5 h-5 text-amber-400"></i> Saatlik Kesinti & Alarm Isı Haritası (24-Hour Distribution)
+          </h2>
+          <p class="text-xs text-slate-400">Günün hangi saatlerinde yoğun kesinti yaşandığını gösterir. Filtrelemek için saat kutusuna tıklayın.</p>
+        </div>
+        <div class="flex items-center gap-3 text-xs text-slate-400">
+          <span>Yoğunluk:</span>
+          <div class="flex items-center gap-1.5">
+            <span class="w-3 h-3 rounded bg-slate-800 border border-slate-700 inline-block" title="0 dk"></span> <span class="text-[11px]">Yok</span>
+            <span class="w-3 h-3 rounded bg-cyan-950/80 border border-cyan-700 inline-block" title="1-15 dk"></span>
+            <span class="w-3 h-3 rounded bg-amber-900/80 border border-amber-500 inline-block" title="15-45 dk"></span>
+            <span class="w-3 h-3 rounded bg-rose-900 border border-rose-500 inline-block" title="45+ dk"></span> <span class="text-[11px]">Kritik</span>
+          </div>
+        </div>
+      </div>
+
+      <!-- Heatmap Grid -->
+      <div id="heatmapGrid" class="grid grid-cols-4 sm:grid-cols-6 md:grid-cols-8 lg:grid-cols-12 gap-2">
+        <!-- JS ile dolacak -->
+      </div>
+      
+      <div id="activeHourFilterNote" class="text-xs text-indigo-300 font-medium hidden flex items-center justify-between bg-indigo-950/40 p-2.5 rounded-lg border border-indigo-500/30">
+        <span id="activeHourFilterText"></span>
+        <button id="clearHourFilterBtn" class="underline hover:text-white ml-2 text-xs">Saat Filtresini Kaldır</button>
+      </div>
+    </div>
+
+    <!-- Kritik Dış Servis & Entegrasyon Kesinti Raporu Bölümü -->
+    <div id="integrationReportCard" class="bg-slate-800/90 rounded-xl border border-indigo-500/30 overflow-hidden shadow-xl space-y-4 p-5 hidden">
+      <div class="flex flex-col md:flex-row md:items-center justify-between pb-4 border-b border-slate-700/60 gap-3">
+        <div>
+          <h2 class="text-lg font-semibold text-indigo-300 flex items-center gap-2">
+            <i data-lucide="server-crash" class="text-indigo-400"></i> Kritik Dış Servis & Entegrasyon Kesinti Raporu
+          </h2>
+          <p class="text-xs text-slate-400 mt-0.5">DATAPORT, EUROMESSAGE, TURKCELL ve AKBANK adresleri için gün bazlı hata sebepleri (Title), kök neden ve süre dökümü</p>
+        </div>
+        <div class="flex items-center gap-2">
+          <!-- Filtreleme Seçeneği -->
+          <select id="integrationFilterSelect" class="bg-slate-900 border border-slate-700 rounded-lg px-3 py-1.5 text-xs text-slate-200 focus:ring-1 focus:ring-indigo-500 focus:outline-none">
+            <option value="">Tüm Sağlayıcılar</option>
+            <option value="DATAPORT">DATAPORT</option>
+            <option value="EUROMESSAGE">EUROMESSAGE</option>
+            <option value="TURKCELL">TURKCELL</option>
+            <option value="AKBANK">AKBANK</option>
+          </select>
+          <button id="exportIntegrationCsvBtn" class="bg-slate-700 hover:bg-slate-600 text-slate-200 px-3 py-1.5 rounded-lg text-xs font-medium flex items-center gap-1.5 transition">
+            <i data-lucide="download" class="w-3.5 h-3.5"></i> CSV İndir
+          </button>
+        </div>
+      </div>
+
+      <!-- Kümülatif Entegrasyon Kartları -->
+      <div id="integrationSummaryCards" class="grid grid-cols-2 md:grid-cols-4 gap-3">
+        <!-- JS ile dolacak -->
+      </div>
+
+      <!-- Sıralanabilir Entegrasyon Tablosu -->
+      <div class="overflow-x-auto rounded-lg border border-slate-700/50">
+        <table class="w-full text-left text-sm">
+          <thead class="bg-slate-900/80 text-slate-400 uppercase text-xs select-none">
+            <tr>
+              <th data-sort="date" class="sortable-th py-3 px-4 font-semibold cursor-pointer hover:text-indigo-300 transition whitespace-nowrap">
+                <div class="flex items-center gap-1">Tarih <span class="sort-icon text-slate-500">↕</span></div>
+              </th>
+              <th data-sort="provider" class="sortable-th py-3 px-4 font-semibold cursor-pointer hover:text-indigo-300 transition whitespace-nowrap">
+                <div class="flex items-center gap-1">Entegrasyon <span class="sort-icon text-slate-500">↕</span></div>
+              </th>
+              <th data-sort="titlesStr" class="sortable-th py-3 px-4 font-semibold cursor-pointer hover:text-indigo-300 transition">
+                <div class="flex items-center gap-1">Hata Sebebi (Title) <span class="sort-icon text-slate-500">↕</span></div>
+              </th>
+              <th data-sort="affectedEntitiesStr" class="sortable-th py-3 px-4 font-semibold cursor-pointer hover:text-indigo-300 transition">
+                <div class="flex items-center gap-1">Affected Entities <span class="sort-icon text-slate-500">↕</span></div>
+              </th>
+              <th data-sort="rootCauseEntitiesStr" class="sortable-th py-3 px-4 font-semibold cursor-pointer hover:text-indigo-300 transition">
+                <div class="flex items-center gap-1">Root Cause Entity <span class="sort-icon text-slate-500">↕</span></div>
+              </th>
+              <th data-sort="count" class="sortable-th py-3 px-4 font-semibold text-center cursor-pointer hover:text-indigo-300 transition whitespace-nowrap">
+                <div class="flex items-center justify-center gap-1">Olay <span class="sort-icon text-slate-500">↕</span></div>
+              </th>
+              <th data-sort="totalMinutes" class="sortable-th py-3 px-4 font-semibold text-right cursor-pointer hover:text-indigo-300 transition whitespace-nowrap">
+                <div class="flex items-center justify-end gap-1">Toplam Süre <span class="sort-icon text-slate-500">↕</span></div>
+              </th>
+            </tr>
+          </thead>
+          <tbody id="integrationReportBody" class="divide-y divide-slate-700/50 text-xs">
+            <!-- Dynamic Injection -->
+          </tbody>
+        </table>
+      </div>
+    </div>
+
+    <!-- Filtreleme Bölümü -->
+    <div id="filterCard" class="bg-slate-800/80 p-5 rounded-xl border border-slate-700/60 space-y-4 hidden">
+      <div class="flex items-center justify-between">
+        <h3 class="text-sm font-semibold uppercase tracking-wider text-slate-300 flex items-center gap-2">
+          <i data-lucide="filter" class="w-4 h-4 text-indigo-400"></i> Tüm Alarmlarda Arama & Filtreleme
+        </h3>
+        <button id="resetFiltersBtn" class="text-xs text-indigo-400 hover:text-indigo-300 font-medium">Filtreleri Temizle</button>
+      </div>
+
+      <div class="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 lg:grid-cols-6 gap-3">
+        <div>
+          <label class="text-xs text-slate-400 block mb-1">Display ID / Problem ID</label>
+          <input type="text" id="filterId" placeholder="Örn: P-2607121" class="w-full bg-slate-900 border border-slate-700 rounded-lg px-3 py-1.5 text-sm focus:ring-1 focus:ring-indigo-500 focus:outline-none">
+        </div>
+        <div>
+          <label class="text-xs text-slate-400 block mb-1">Title</label>
+          <input type="text" id="filterTitle" placeholder="Örn: Failure rate" class="w-full bg-slate-900 border border-slate-700 rounded-lg px-3 py-1.5 text-sm focus:ring-1 focus:ring-indigo-500 focus:outline-none">
+        </div>
+        <div>
+          <label class="text-xs text-slate-400 block mb-1">Severity Level</label>
+          <select id="filterSeverity" class="w-full bg-slate-900 border border-slate-700 rounded-lg px-3 py-1.5 text-sm focus:ring-1 focus:ring-indigo-500 focus:outline-none">
+            <option value="">Tümü</option>
+          </select>
+        </div>
+        <div>
+          <label class="text-xs text-slate-400 block mb-1">Affected Entity</label>
+          <input type="text" id="filterAffected" placeholder="Örn: KafkaConsumer" class="w-full bg-slate-900 border border-slate-700 rounded-lg px-3 py-1.5 text-sm focus:ring-1 focus:ring-indigo-500 focus:outline-none">
+        </div>
+        <div>
+          <label class="text-xs text-slate-400 block mb-1">Root Cause Entity</label>
+          <input type="text" id="filterRootCause" placeholder="Örn: Service Name" class="w-full bg-slate-900 border border-slate-700 rounded-lg px-3 py-1.5 text-sm focus:ring-1 focus:ring-indigo-500 focus:outline-none">
+        </div>
+        <div>
+          <label class="text-xs text-slate-400 block mb-1">Tarih (Başlangıç)</label>
+          <input type="date" id="filterStartDate" class="w-full bg-slate-900 border border-slate-700 rounded-lg px-3 py-1.5 text-sm text-slate-300 focus:ring-1 focus:ring-indigo-500 focus:outline-none">
+        </div>
+      </div>
+    </div>
+
+    <!-- Genel Ham Alarm Tablosu -->
+    <div id="tableContainer" class="bg-slate-800/80 rounded-xl border border-slate-700/60 overflow-hidden hidden shadow-lg">
+      <div class="p-4 bg-slate-900/40 border-b border-slate-700/60 flex items-center justify-between">
+        <span class="text-sm font-medium text-slate-300">
+          Listelenen Kayıt: <strong id="recordCount" class="text-white">0</strong>
+        </span>
+      </div>
+      <div class="overflow-x-auto max-h-[600px] overflow-y-auto">
+        <table class="w-full text-left text-sm">
+          <thead class="bg-slate-900 text-slate-400 sticky top-0 uppercase text-xs z-10">
+            <tr>
+              <th class="py-3 px-4 font-semibold">Display ID</th>
+              <th class="py-3 px-4 font-semibold">Title</th>
+              <th class="py-3 px-4 font-semibold">Severity</th>
+              <th class="py-3 px-4 font-semibold">Start Date Time</th>
+              <th class="py-3 px-4 font-semibold">End Date Time</th>
+              <th class="py-3 px-4 font-semibold">Süre</th>
+              <th class="py-3 px-4 font-semibold">Affected Entities</th>
+              <th class="py-3 px-4 font-semibold">Root Cause Entity</th>
+              <th class="py-3 px-4 font-semibold">Problem ID</th>
+            </tr>
+          </thead>
+          <tbody id="alarmsTableBody" class="divide-y divide-slate-700/40">
+            <!-- Dynamic Injection -->
+          </tbody>
+        </table>
+      </div>
+    </div>
+
+    <!-- Boş Durum / Yükleme Yönlendirmesi -->
+    <div id="emptyState" class="border-2 border-dashed border-slate-700 rounded-2xl p-12 text-center flex flex-col items-center justify-center space-y-4">
+      <div class="w-16 h-16 rounded-full bg-slate-800 flex items-center justify-center text-slate-400">
+        <i data-lucide="file-spreadsheet" class="w-8 h-8"></i>
+      </div>
+      <div class="space-y-1">
+        <h3 class="text-lg font-medium text-white">Analiz için Dynatrace CSV/TSV dosyanızı yükleyin</h3>
+        <p class="text-sm text-slate-400 max-w-md">Dosya yerel olarak tarayıcınızda ayrıştırılır; kurum dışına hiçbir veri aktarılmaz.</p>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    lucide.createIcons();
+
+    let rawData = [];
+    let parsedAlarms = [];
+    let integrationReportData = [];
+    let selectedHourFilter = null;
+
+    let currentSort = {
+      column: 'date',
+      direction: 'asc'
+    };
+
+    const INTEGRATION_MAP = [
+      { pattern: /dataport\.com\.tr/i, label: 'DATAPORT' },
+      { pattern: /relateddigital\.com/i, label: 'EUROMESSAGE' },
+      { pattern: /turkcell\.com\.tr/i, label: 'TURKCELL' },
+      { pattern: /akbank/i, label: 'AKBANK' }
+    ];
+
+    document.getElementById('csvFileInput').addEventListener('change', handleFileUpload);
+    document.getElementById('integrationFilterSelect').addEventListener('change', renderSortedIntegrationTable);
+    document.getElementById('exportIntegrationCsvBtn').addEventListener('click', exportIntegrationReportToCsv);
+    document.getElementById('clearHourFilterBtn').addEventListener('click', () => {
+      selectedHourFilter = null;
+      document.getElementById('activeHourFilterNote').classList.add('hidden');
+      renderHeatmap();
+      applyFilters();
+    });
+
+    const filterInputs = ['filterId', 'filterTitle', 'filterSeverity', 'filterAffected', 'filterRootCause', 'filterStartDate'];
+    filterInputs.forEach(id => {
+      document.getElementById(id).addEventListener('input', applyFilters);
+      document.getElementById(id).addEventListener('change', applyFilters);
+    });
+
+    document.getElementById('resetFiltersBtn').addEventListener('click', () => {
+      filterInputs.forEach(id => document.getElementById(id).value = '');
+      selectedHourFilter = null;
+      document.getElementById('activeHourFilterNote').classList.add('hidden');
+      renderHeatmap();
+      applyFilters();
+    });
+
+    document.querySelectorAll('.sortable-th').forEach(th => {
+      th.addEventListener('click', () => {
+        const col = th.getAttribute('data-sort');
+        if (currentSort.column === col) {
+          currentSort.direction = currentSort.direction === 'asc' ? 'desc' : 'asc';
+        } else {
+          currentSort.column = col;
+          currentSort.direction = 'asc';
+        }
+        updateSortIcons();
+        renderSortedIntegrationTable();
+      });
+    });
+
+    function updateSortIcons() {
+      document.querySelectorAll('.sortable-th').forEach(th => {
+        const col = th.getAttribute('data-sort');
+        const iconSpan = th.querySelector('.sort-icon');
+        if (currentSort.column === col) {
+          iconSpan.textContent = currentSort.direction === 'asc' ? '▲' : '▼';
+          iconSpan.className = 'sort-icon text-indigo-400 font-bold';
+        } else {
+          iconSpan.textContent = '↕';
+          iconSpan.className = 'sort-icon text-slate-500';
+        }
+      });
+    }
+
+    // Güvenli alan okuyucu: Büyük/küçük harf veya olası isim varyasyonlarını tolere eder
+    function getVal(row, possibleKeys) {
+      if (!row || typeof row !== 'object') return '';
+      const rowKeys = Object.keys(row);
+      for (const targetKey of possibleKeys) {
+        const exactMatch = row[targetKey];
+        if (exactMatch !== undefined && exactMatch !== null) return String(exactMatch).trim();
+        
+        // Case-insensitive ve trimlenmiş arama
+        const foundKey = rowKeys.find(k => k.trim().toLowerCase() === targetKey.toLowerCase());
+        if (foundKey && row[foundKey] !== undefined && row[foundKey] !== null) {
+          return String(row[foundKey]).trim();
+        }
+      }
+      return '';
+    }
+
+    function handleFileUpload(e) {
+      const file = e.target.files[0];
+      if (!file) return;
+
+      Papa.parse(file, {
+        header: true,
+        skipEmptyLines: 'greedy',
+        dynamicTyping: false,
+        delimiter: "", // Otomatik delimiter tespiti (virgül, noktalı virgül, tab)
+        transformHeader: function(h) {
+          // BOM ve kenar boşluklarını temizle
+          return h.replace(/^\ufeff/, '').trim();
+        },
+        complete: function(results) {
+          if (!results.data || results.data.length === 0) {
+            alert('CSV dosyası boş veya ayrıştırılamadı.');
+            return;
+          }
+          processData(results.data);
+        },
+        error: function(err) {
+          alert('CSV dosyası okunurken hata oluştu: ' + err.message);
+        }
+      });
+    }
+
+    function calculateDuration(durationSecRaw, startDateTime, endDateTime) {
+      let durationSec = parseFloat(durationSecRaw);
+      if (isNaN(durationSec) || durationSec === 0) {
+        if (startDateTime && endDateTime) {
+          const start = new Date(startDateTime);
+          const end = new Date(endDateTime);
+          if (!isNaN(start.getTime()) && !isNaN(end.getTime())) {
+            durationSec = Math.max(0, (end.getTime() - start.getTime()) / 1000);
+          }
+        }
+      }
+      return isNaN(durationSec) ? 0 : durationSec;
+    }
+
+    function extractHour(startHourRaw, startDateTime) {
+      if (startHourRaw !== '' && !isNaN(parseInt(startHourRaw))) {
+        return parseInt(startHourRaw);
+      }
+      if (startDateTime) {
+        const d = new Date(startDateTime);
+        if (!isNaN(d.getTime())) return d.getHours();
+      }
+      return 0;
+    }
+
+    function processData(rows) {
+      rawData = rows;
+      parsedAlarms = rows
+        .map(r => {
+          const problemId = getVal(r, ['problemId', 'ProblemId', 'Problem ID', 'id']);
+          const displayId = getVal(r, ['displayId', 'DisplayId', 'Display ID']);
+          const title = getVal(r, ['title', 'Title', 'problemTitle']);
+          const severityLevel = getVal(r, ['severityLevel', 'SeverityLevel', 'Severity']);
+          const startDateTime = getVal(r, ['startDateTime', 'StartDateTime', 'startTimeStr']);
+          const endDateTime = getVal(r, ['endDateTime', 'EndDateTime', 'endTimeStr']);
+          const startDate = getVal(r, ['startDate', 'StartDate']);
+          const startHour = getVal(r, ['startHour', 'StartHour']);
+          const durationSecondsRaw = getVal(r, ['durationSeconds', 'DurationSeconds', 'duration']);
+          const affectedEntities = getVal(r, ['affectedEntities', 'AffectedEntities']);
+          const rootCauseEntityName = getVal(r, ['rootCauseEntityName', 'RootCauseEntityName']);
+
+          // Eğer satır tamamen boşsa atla
+          if (!problemId && !displayId && !title && !affectedEntities) {
+            return null;
+          }
+
+          const durationSec = calculateDuration(durationSecondsRaw, startDateTime, endDateTime);
+          const datePart = startDateTime && startDateTime.includes('T')
+            ? startDateTime.split('T')[0] 
+            : (startDate || 'Bilinmiyor');
+          const hour = extractHour(startHour, startDateTime);
+
+          return {
+            problemId: problemId || '-',
+            displayId: displayId || problemId || '-',
+            title: title || 'Belirtilmemiş',
+            severityLevel: severityLevel || 'N/A',
+            startDateTime: startDateTime || '-',
+            endDateTime: endDateTime || '-',
+            startDate: datePart,
+            startHour: hour,
+            durationSeconds: durationSec,
+            durationMinutes: Math.round(durationSec / 60),
+            affectedEntities: affectedEntities,
+            rootCauseEntityName: rootCauseEntityName
+          };
+        })
+        .filter(Boolean); // Boş satırları filtrele
+
+      if (parsedAlarms.length === 0) {
+        alert('Dosyadan geçerli bir alarm verisi okunamadı. Lütfen CSV kolon başlıklarını kontrol edin.');
+        return;
+      }
+
+      // Severity filtresini doldur
+      const severities = [...new Set(parsedAlarms.map(a => a.severityLevel).filter(Boolean))];
+      const filterSeverity = document.getElementById('filterSeverity');
+      filterSeverity.innerHTML = '<option value="">Tümü</option>' + 
+        severities.map(s => `<option value="${s}">${s}</option>`).join('');
+
+      document.getElementById('emptyState').classList.add('hidden');
+      document.getElementById('kpiContainer').classList.remove('hidden');
+      document.getElementById('heatmapCard').classList.remove('hidden');
+      document.getElementById('integrationReportCard').classList.remove('hidden');
+      document.getElementById('filterCard').classList.remove('hidden');
+      document.getElementById('tableContainer').classList.remove('hidden');
+
+      renderHeatmap();
+      buildIntegrationData(parsedAlarms);
+      applyFilters();
+      updateSortIcons();
+    }
+
+    function renderHeatmap() {
+      const hourlyStats = Array.from({ length: 24 }, (_, i) => ({
+        hour: i,
+        count: 0,
+        totalMinutes: 0
+      }));
+
+      parsedAlarms.forEach(alarm => {
+        const h = alarm.startHour;
+        if (h >= 0 && h < 24) {
+          hourlyStats[h].count += 1;
+          hourlyStats[h].totalMinutes += alarm.durationMinutes;
+        }
+      });
+
+      let maxHourObj = hourlyStats.reduce((max, curr) => curr.totalMinutes > max.totalMinutes ? curr : max, hourlyStats[0]);
+      if (maxHourObj && maxHourObj.totalMinutes > 0) {
+        document.getElementById('peakHourCard').textContent = `${String(maxHourObj.hour).padStart(2, '0')}:00 (${maxHourObj.totalMinutes} dk)`;
+      } else {
+        document.getElementById('peakHourCard').textContent = '-';
+      }
+
+      const gridContainer = document.getElementById('heatmapGrid');
+      gridContainer.innerHTML = hourlyStats.map(item => {
+        const isSelected = selectedHourFilter === item.hour;
+        const colorClass = getHeatmapColorClass(item.totalMinutes, item.count);
+        const activeRing = isSelected ? 'ring-2 ring-indigo-400 scale-105 z-10' : 'hover:scale-[1.03]';
+
+        return `
+          <button 
+            onclick="toggleHourFilter(${item.hour})"
+            class="${colorClass} ${activeRing} p-2.5 rounded-lg border text-left transition duration-150 flex flex-col justify-between cursor-pointer group"
+            title="${String(item.hour).padStart(2, '0')}:00 - Toplam ${item.totalMinutes} dk, ${item.count} alarm"
+          >
+            <div class="flex items-center justify-between w-full">
+              <span class="font-mono text-xs font-bold text-slate-300">${String(item.hour).padStart(2, '0')}:00</span>
+              ${item.count > 0 ? `<span class="text-[10px] px-1 rounded bg-black/40 text-slate-300">${item.count}</span>` : ''}
+            </div>
+            <div class="mt-2 text-right">
+              <span class="text-xs font-bold ${item.totalMinutes > 30 ? 'text-rose-300' : (item.totalMinutes > 0 ? 'text-amber-300' : 'text-slate-500')}">
+                ${item.totalMinutes > 0 ? `${item.totalMinutes}m` : '0'}
+              </span>
+            </div>
+          </button>
+        `;
+      }).join('');
+    }
+
+    function getHeatmapColorClass(minutes, count) {
+      if (count === 0 || minutes === 0) {
+        return 'bg-slate-900/60 border-slate-800/80 text-slate-600';
+      }
+      if (minutes <= 15) {
+        return 'bg-cyan-950/60 border-cyan-700/60 text-cyan-200';
+      }
+      if (minutes <= 45) {
+        return 'bg-amber-950/70 border-amber-600/60 text-amber-200';
+      }
+      return 'bg-rose-950/80 border-rose-600/80 text-rose-100 shadow-rose-950/50 shadow-md';
+    }
+
+    window.toggleHourFilter = function(hour) {
+      if (selectedHourFilter === hour) {
+        selectedHourFilter = null;
+        document.getElementById('activeHourFilterNote').classList.add('hidden');
+      } else {
+        selectedHourFilter = hour;
+        const note = document.getElementById('activeHourFilterNote');
+        document.getElementById('activeHourFilterText').textContent = `⚡ Saat Filtresi Aktif: ${String(hour).padStart(2, '0')}:00 dilimindeki alarmlar listeleniyor.`;
+        note.classList.remove('hidden');
+      }
+      renderHeatmap();
+      applyFilters();
+    };
+
+    function buildIntegrationData(alarms) {
+      const reportMap = {};
+      const providerTotals = {
+        'DATAPORT': { count: 0, minutes: 0 },
+        'EUROMESSAGE': { count: 0, minutes: 0 },
+        'TURKCELL': { count: 0, minutes: 0 },
+        'AKBANK': { count: 0, minutes: 0 }
+      };
+
+      alarms.forEach(alarm => {
+        const fullSearchText = `${alarm.affectedEntities} ${alarm.title} ${alarm.rootCauseEntityName}`;
+        
+        INTEGRATION_MAP.forEach(item => {
+          if (item.pattern.test(fullSearchText)) {
+            const key = `${alarm.startDate}_${item.label}`;
+            if (!reportMap[key]) {
+              reportMap[key] = {
+                date: alarm.startDate,
+                provider: item.label,
+                count: 0,
+                totalMinutes: 0,
+                titlesSet: new Set(),
+                affectedEntitiesSet: new Set(),
+                rootCauseEntitiesSet: new Set()
+              };
+            }
+            reportMap[key].count += 1;
+            reportMap[key].totalMinutes += alarm.durationMinutes;
+
+            if (alarm.title && alarm.title !== 'Belirtilmemiş') {
+              reportMap[key].titlesSet.add(alarm.title);
+            }
+            if (alarm.affectedEntities) {
+              reportMap[key].affectedEntitiesSet.add(alarm.affectedEntities);
+            }
+            if (alarm.rootCauseEntityName) {
+              reportMap[key].rootCauseEntitiesSet.add(alarm.rootCauseEntityName);
+            }
+
+            if (providerTotals[item.label]) {
+              providerTotals[item.label].count += 1;
+              providerTotals[item.label].minutes += alarm.durationMinutes;
+            }
+          }
+        });
+      });
+
+      integrationReportData = Object.values(reportMap).map(item => ({
+        ...item,
+        titlesStr: Array.from(item.titlesSet).join(', ') || '-',
+        affectedEntitiesStr: Array.from(item.affectedEntitiesSet).join(', ') || '-',
+        rootCauseEntitiesStr: Array.from(item.rootCauseEntitiesSet).join(', ') || '-'
+      }));
+
+      renderIntegrationSummaryCards(providerTotals);
+      renderSortedIntegrationTable();
+    }
+
+    function renderIntegrationSummaryCards(totals) {
+      const container = document.getElementById('integrationSummaryCards');
+      container.innerHTML = Object.entries(totals).map(([provider, data]) => `
+        <div class="bg-slate-900/70 p-3.5 rounded-lg border border-slate-700/60">
+          <div class="flex items-center justify-between">
+            <span class="text-xs font-semibold px-2 py-0.5 rounded ${getProviderBadgeColor(provider)}">${provider}</span>
+            <span class="text-[11px] text-slate-400">${data.count} olay</span>
+          </div>
+          <div class="mt-2 text-lg font-bold ${data.minutes > 60 ? 'text-rose-400' : 'text-amber-300'}">
+            ${data.minutes} dk
+            <span class="text-xs text-slate-400 font-normal">(${(data.minutes / 60).toFixed(1)} sa)</span>
+          </div>
+        </div>
+      `).join('');
+    }
+
+    function renderSortedIntegrationTable() {
+      const filterProvider = document.getElementById('integrationFilterSelect').value;
+      let displayData = [...integrationReportData];
+
+      if (filterProvider) {
+        displayData = displayData.filter(d => d.provider === filterProvider);
+      }
+
+      displayData.sort((a, b) => {
+        let valA = a[currentSort.column];
+        let valB = b[currentSort.column];
+
+        if (typeof valA === 'string') {
+          return currentSort.direction === 'asc' 
+            ? valA.localeCompare(valB) 
+            : valB.localeCompare(valA);
+        } else {
+          return currentSort.direction === 'asc' ? valA - valB : valB - valA;
+        }
+      });
+
+      const tbody = document.getElementById('integrationReportBody');
+
+      if (displayData.length === 0) {
+        tbody.innerHTML = `
+          <tr>
+            <td colspan="7" class="py-5 text-center text-slate-500 italic">
+              Seçili filtrelere uygun entegrasyon alarmı bulunamadı.
+            </td>
+          </tr>`;
+        return;
+      }
+
+      tbody.innerHTML = displayData.map(item => `
+        <tr class="hover:bg-slate-800/50 transition">
+          <td class="py-3 px-4 font-mono text-slate-300 whitespace-nowrap">${item.date}</td>
+          <td class="py-3 px-4 whitespace-nowrap">
+            <span class="px-2 py-0.5 rounded text-[11px] font-semibold ${getProviderBadgeColor(item.provider)}">
+              ${item.provider}
+            </span>
+          </td>
+          <td class="py-3 px-4 font-sans text-slate-200 font-medium max-w-[220px] truncate" title="${item.titlesStr}">
+            ${item.titlesStr}
+          </td>
+          <td class="py-3 px-4 text-slate-300 max-w-[200px] truncate font-sans" title="${item.affectedEntitiesStr}">
+            ${item.affectedEntitiesStr}
+          </td>
+          <td class="py-3 px-4 text-emerald-300 max-w-[180px] truncate font-sans" title="${item.rootCauseEntitiesStr}">
+            ${item.rootCauseEntitiesStr}
+          </td>
+          <td class="py-3 px-4 text-center font-medium text-slate-200 whitespace-nowrap">${item.count} adet</td>
+          <td class="py-3 px-4 text-right font-bold whitespace-nowrap ${item.totalMinutes > 30 ? 'text-rose-400' : 'text-amber-300'}">
+            ${item.totalMinutes} dk <span class="text-xs text-slate-400 font-normal">(${(item.totalMinutes / 60).toFixed(1)} sa)</span>
+          </td>
+        </tr>
+      `).join('');
+    }
+
+    function exportIntegrationReportToCsv() {
+      if (!integrationReportData.length) {
+        alert('Dışa aktarılacak veri bulunamadı.');
+        return;
+      }
+
+      let csvContent = "data:text/csv;charset=utf-8,Tarih,Entegrasyon,Hata_Sebebi_Title,Etkilenen_Varliklar,Kok_Neden,Olay_Sayisi,Toplam_Kesinti_Dakika\n";
+      integrationReportData.forEach(row => {
+        csvContent += `"${row.date}","${row.provider}","${row.titlesStr.replace(/"/g, '""')}","${row.affectedEntitiesStr.replace(/"/g, '""')}","${row.rootCauseEntitiesStr.replace(/"/g, '""')}",${row.count},${row.totalMinutes}\n`;
+      });
+
+      const encodedUri = encodeURI(csvContent);
+      const link = document.createElement("a");
+      link.setAttribute("href", encodedUri);
+      link.setAttribute("download", `Entegrasyon_Kesinti_Raporu_${new Date().toISOString().slice(0,10)}.csv`);
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+    }
+
+    function getProviderBadgeColor(provider) {
+      switch(provider) {
+        case 'DATAPORT': return 'bg-cyan-900/60 text-cyan-300 border border-cyan-500/40';
+        case 'EUROMESSAGE': return 'bg-purple-900/60 text-purple-300 border border-purple-500/40';
+        case 'TURKCELL': return 'bg-yellow-900/60 text-yellow-300 border border-yellow-500/40';
+        case 'AKBANK': return 'bg-rose-900/60 text-rose-300 border border-rose-500/40';
+        default: return 'bg-slate-700 text-slate-300';
+      }
+    }
+
+    function applyFilters() {
+      const idQuery = document.getElementById('filterId').value.toLowerCase().trim();
+      const titleQuery = document.getElementById('filterTitle').value.toLowerCase().trim();
+      const severityQuery = document.getElementById('filterSeverity').value;
+      const affectedQuery = document.getElementById('filterAffected').value.toLowerCase().trim();
+      const rootCauseQuery = document.getElementById('filterRootCause').value.toLowerCase().trim();
+      const startDateQuery = document.getElementById('filterStartDate').value;
+
+      const filtered = parsedAlarms.filter(alarm => {
+        if (selectedHourFilter !== null && alarm.startHour !== selectedHourFilter) return false;
+        if (idQuery && !alarm.displayId.toLowerCase().includes(idQuery) && !alarm.problemId.toLowerCase().includes(idQuery)) return false;
+        if (titleQuery && !alarm.title.toLowerCase().includes(titleQuery)) return false;
+        if (severityQuery && alarm.severityLevel !== severityQuery) return false;
+        if (affectedQuery && !alarm.affectedEntities.toLowerCase().includes(affectedQuery)) return false;
+        if (rootCauseQuery && !alarm.rootCauseEntityName.toLowerCase().includes(rootCauseQuery)) return false;
+        if (startDateQuery && !alarm.startDate.includes(startDateQuery)) return false;
+        return true;
+      });
+
+      renderKPIs(filtered);
+      renderTable(filtered);
+    }
+
+    function renderKPIs(list) {
+      document.getElementById('totalAlarms').textContent = list.length;
+      
+      const totalSec = list.reduce((acc, curr) => acc + curr.durationSeconds, 0);
+      const totalMins = Math.round(totalSec / 60);
+      document.getElementById('totalDuration').textContent = `${(totalMins / 60).toFixed(1)} sa (${totalMins} dk)`;
+
+      const rootCounts = {};
+      list.forEach(a => {
+        if (a.rootCauseEntityName && a.rootCauseEntityName.trim() && a.rootCauseEntityName !== '-') {
+          rootCounts[a.rootCauseEntityName] = (rootCounts[a.rootCauseEntityName] || 0) + 1;
+        }
+      });
+      const topRoot = Object.entries(rootCounts).sort((a,b) => b[1] - a[1])[0];
+      const topRootEl = document.getElementById('topRootCause');
+      if (topRoot) {
+        topRootEl.textContent = `${topRoot[0]} (${topRoot[1]})`;
+        topRootEl.title = topRoot[0];
+      } else {
+        topRootEl.textContent = 'Belirtilmemiş';
+      }
+    }
+
+    function renderTable(list) {
+      const tbody = document.getElementById('alarmsTableBody');
+      document.getElementById('recordCount').textContent = list.length;
+
+      if (list.length === 0) {
+        tbody.innerHTML = `
+          <tr>
+            <td colspan="9" class="py-6 text-center text-slate-400">
+              Kriterlere uygun alarm bulunamadı.
+            </td>
+          </tr>`;
+        return;
+      }
+
+      tbody.innerHTML = list.map(item => `
+        <tr class="hover:bg-slate-800/50 transition font-mono text-xs">
+          <td class="py-2.5 px-4 font-bold text-indigo-400">${item.displayId}</td>
+          <td class="py-2.5 px-4 font-sans text-sm font-medium text-slate-100">${item.title}</td>
+          <td class="py-2.5 px-4">
+            <span class="px-2 py-0.5 rounded text-[11px] font-semibold ${getSeverityBadgeColor(item.severityLevel)}">
+              ${item.severityLevel}
+            </span>
+          </td>
+          <td class="py-2.5 px-4 text-slate-300">${formatDateTime(item.startDateTime)}</td>
+          <td class="py-2.5 px-4 text-slate-300">${formatDateTime(item.endDateTime)}</td>
+          <td class="py-2.5 px-4 text-amber-300 font-sans">${item.durationMinutes} dk</td>
+          <td class="py-2.5 px-4 font-sans text-slate-300 max-w-[200px] truncate" title="${item.affectedEntities}">
+            ${item.affectedEntities || '-'}
+          </td>
+          <td class="py-2.5 px-4 font-sans text-emerald-300 max-w-[180px] truncate" title="${item.rootCauseEntityName}">
+            ${item.rootCauseEntityName || '-'}
+          </td>
+          <td class="py-2.5 px-4 text-slate-500 truncate max-w-[120px]" title="${item.problemId}">
+            ${item.problemId}
+          </td>
+        </tr>
+      `).join('');
+    }
+
+    function getSeverityBadgeColor(severity) {
+      switch(severity) {
+        case 'AVAILABILITY':
+        case 'ERROR': return 'bg-rose-900/60 text-rose-300 border border-rose-500/40';
+        case 'PERFORMANCE': return 'bg-amber-900/60 text-amber-300 border border-amber-500/40';
+        case 'RESOURCE_CONTENTION': return 'bg-indigo-900/60 text-indigo-300 border border-indigo-500/40';
+        default: return 'bg-slate-700 text-slate-300';
+      }
+    }
+
+    function formatDateTime(isoStr) {
+      if (!isoStr || isoStr === '-') return '-';
+      const d = new Date(isoStr);
+      if (isNaN(d.getTime())) return isoStr;
+      return d.toLocaleDateString('tr-TR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
+    }
+  </script>
+</body>
+</html>
